@@ -1,0 +1,40 @@
+[project]
+name = "worker"
+version = "0.1.0"
+description = "Nodora Python worker — PDF generation and image processing (ADR-0004, ADR-0044)"
+authors = [
+    { name = "Ray Torres", email = "ray.torres.dev@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "boto3>=1.45.5",
+    "redis>=8.2.1",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.8,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "boto3-stubs[s3]>=1.45.5",
+    "mypy>=2.5.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.8",
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+
+[tool.mypy]
+python_version = "3.12"
+packages = ["worker"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+addopts = "--cov=worker --cov-report=term-missing"
+testpaths = ["tests"]

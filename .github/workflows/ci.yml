@@ -1,0 +1,25 @@
+name: CI
+
+# One workflow for this deployable unit (ADR-0023). Lint and tests are a
+# required check (standards/README.md); mypy runs too but only as a report
+# — type coverage isn't there yet to make it a hard gate (standards/python.md).
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  worker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff format --check .
+      - run: uv run ruff check .
+      - run: uv run mypy .
+        continue-on-error: true
+      - run: uv run pytest

@@ -9,7 +9,11 @@ requires-python = ">=3.12"
 dependencies = [
     "boto3>=1.45.5",
     "redis>=8.2.1",
+    "requests>=2.34.2",
 ]
+
+[project.scripts]
+worker = "worker.main:main"
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]
@@ -22,6 +26,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.8",
+    "types-requests>=2.33.0.20261030",
 ]
 
 [tool.ruff]

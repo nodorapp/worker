@@ -1,8 +1,4 @@
-"""Redis Streams client (ADR-0044).
-
-Phase 0 only needs a verified connection — the consumer-group read loop
-(XREADGROUP against nodora:jobs:worker / nodora-worker) is Phase 1.
-"""
+"""Redis Streams client (ADR-0044)."""
 
 from __future__ import annotations
 
@@ -14,9 +10,10 @@ def new(redis_url: str) -> redis.Redis:
 
     Mirrors internal/platform/redisclient.New on the Go side: fail at
     construction time with a clear error, rather than on the first real
-    command.
+    command. `decode_responses=True` so every Stream field the consumer
+    loop (worker.consumer) reads back is already `str`, not `bytes`.
     """
-    client: redis.Redis = redis.Redis.from_url(redis_url)
+    client: redis.Redis = redis.Redis.from_url(redis_url, decode_responses=True)
     try:
         client.ping()
     except redis.RedisError as exc:

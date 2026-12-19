@@ -8,6 +8,8 @@ REQUIRED_VARS = {
     "SPACES_SECRET": "secret",
     "SPACES_BUCKET": "bucket",
     "SPACES_REGION": "nyc3",
+    "INTERNAL_API_BASE_URL": "http://api.internal:8080",
+    "INTERNAL_API_SECRET": "shh",
 }
 
 
@@ -26,6 +28,8 @@ def test_load_reads_every_variable(monkeypatch: pytest.MonkeyPatch) -> None:
     assert cfg.spaces_secret == "secret"
     assert cfg.spaces_bucket == "bucket"
     assert cfg.spaces_region == "nyc3"
+    assert cfg.internal_api_base_url == "http://api.internal:8080"
+    assert cfg.internal_api_secret == "shh"
 
 
 @pytest.mark.parametrize("missing", REQUIRED_VARS.keys())

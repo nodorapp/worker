@@ -1,7 +1,7 @@
-# Minimal image for Phase 0 (ADR-0004, ADR-0044): installs the locked
-# dependency set so the image builds and CI can smoke-test it. There is no
-# entry point yet — the XREADGROUP consumer loop lands in Phase 1 and sets
-# the CMD then.
+# Image for the worker process (ADR-0004, ADR-0044): consumes
+# nodora:jobs:worker, dispatches by job_type, and calls back into Go. Still
+# no real job type (just `echo`, Phase 1's end-to-end plumbing check) —
+# that lands once the first PDF/image feature is built.
 FROM python:3.12-slim
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
@@ -17,3 +17,5 @@ RUN uv sync --locked --no-install-project --no-dev
 
 COPY src ./src
 RUN uv sync --locked --no-dev
+
+CMD ["worker"]

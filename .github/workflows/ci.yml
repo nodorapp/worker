@@ -12,6 +12,18 @@ on:
 jobs:
   worker:
     runs-on: ubuntu-latest
+    # tests/test_consumer.py integration-tests the Streams consumer loop
+    # against a real Redis (standards/testing.md), not a mock.
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5

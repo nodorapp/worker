@@ -9,17 +9,22 @@ import logging
 
 from worker import config
 from worker.consumer import Consumer
-from worker.handlers import echo
-from worker.platform import redisclient
+from worker.handlers import checklist_pdf_export, echo
+from worker.platform import redisclient, storage
 from worker.platform.internal_api import InternalAPIClient
 from worker.registry import HandlerRegistry
 
 
 def build_consumer(cfg: config.Config) -> Consumer:
     redis_client = redisclient.new(cfg.redis_url)
+    storage_client = storage.new_client(cfg.spaces_key, cfg.spaces_secret, cfg.spaces_region)
 
     registry = HandlerRegistry()
     registry.register(echo.JOB_TYPE, echo.handle)
+    registry.register(
+        checklist_pdf_export.JOB_TYPE,
+        checklist_pdf_export.build_handler(storage_client, cfg.spaces_bucket),
+    )
 
     internal_api = InternalAPIClient(cfg.internal_api_base_url, cfg.internal_api_secret)
 

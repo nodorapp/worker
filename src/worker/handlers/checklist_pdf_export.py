@@ -4,19 +4,23 @@ real job_type. The payload shape below is this handler's own (the
 envelope itself stays generic): built by nodora/api's
 checklists.Service.ExportChecklistPDF, which embeds everything needed to
 render, since this worker has no DB credentials of its own.
+
+Uses the shared report design system (worker.pdf.report) for its page
+frame (branded header, free-plan watermark, footer) — this handler only
+builds its own content: the title/location/status block and the
+Concept/Result/Comment table.
 """
 
 from __future__ import annotations
 
 import uuid
-from io import BytesIO
 from typing import TYPE_CHECKING, Any
 
 from reportlab.lib import colors
-from reportlab.lib.pagesizes import letter
-from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
 
+from worker.pdf import report
+from worker.pdf.branding import Branding
 from worker.platform.storage import upload_object
 from worker.registry import JobHandler
 
@@ -26,19 +30,20 @@ if TYPE_CHECKING:
 JOB_TYPE = "checklist_pdf_export"
 
 
-def render_pdf(payload: dict[str, Any]) -> bytes:
-    """Builds the PDF: a title/project/location/status header, then a
-    Concept/Result/Comment table of the checklist's items.
+def render_pdf(payload: dict[str, Any], storage_client: S3Client, bucket: str) -> bytes:
+    """Builds the PDF: a title/location/status block, then a
+    Concept/Result/Comment table of the checklist's items, wrapped in
+    the shared branded report frame. `storage_client`/`bucket` are
+    passed straight through to report.build_report, for a whitelabel
+    org's own logo.
     """
-    styles = getSampleStyleSheet()
-    buffer = BytesIO()
-    doc = SimpleDocTemplate(buffer, pagesize=letter)
+    branding = Branding.from_payload(payload.get("branding", {}))
+    styles = report.styles_for(branding)
 
-    story = [
+    story: list[Any] = [
         Paragraph(
             f"{payload.get('template_name', '')} — {payload.get('norm', '')}", styles["Title"]
         ),
-        Paragraph(f"Project: {payload.get('project_name', '')}", styles["Normal"]),
         Paragraph(f"Location: {payload.get('location', '')}", styles["Normal"]),
         Paragraph(
             f"Status: {'Finished' if payload.get('is_finished') else 'In progress'}",
@@ -65,8 +70,14 @@ def render_pdf(payload: dict[str, Any]) -> bytes:
     )
     story.append(table)
 
-    doc.build(story)
-    return buffer.getvalue()
+    return report.build_report(
+        story,
+        branding,
+        title=payload.get("project_name", ""),
+        subtitle="Check report",
+        storage_client=storage_client,
+        bucket=bucket,
+    )
 
 
 def build_handler(storage_client: S3Client, bucket: str) -> JobHandler:
@@ -76,7 +87,7 @@ def build_handler(storage_client: S3Client, bucket: str) -> JobHandler:
     """
 
     def handle(payload: dict[str, Any]) -> str:
-        pdf_bytes = render_pdf(payload)
+        pdf_bytes = render_pdf(payload, storage_client, bucket)
         checklist_id = payload.get("checklist_id", "unknown")
         key = f"checklist-pdf-exports/{checklist_id}/{uuid.uuid4().hex}.pdf"
         upload_object(storage_client, bucket, key, pdf_bytes, "application/pdf")

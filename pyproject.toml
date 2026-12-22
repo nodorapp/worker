@@ -24,6 +24,7 @@ build-backend = "uv_build"
 dev = [
     "boto3-stubs[s3]>=1.45.5",
     "mypy>=2.5.0",
+    "pypdf>=7.4.2",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.8",

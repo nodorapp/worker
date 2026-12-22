@@ -34,3 +34,11 @@ def new_client(key: str, secret: str, region: str) -> S3Client:
 def upload_object(client: S3Client, bucket: str, key: str, body: bytes, content_type: str) -> None:
     """Uploads a job result (a generated PDF/image) to `key` in `bucket`."""
     client.put_object(Bucket=bucket, Key=key, Body=body, ContentType=content_type)
+
+
+def download_object(client: S3Client, bucket: str, key: str) -> bytes:
+    """Fetches an existing object's bytes directly, using this worker's own
+    Spaces credentials — e.g. embedding an observation's photo into a PDF
+    export, where there's no third party to protect with a presigned URL.
+    """
+    return client.get_object(Bucket=bucket, Key=key)["Body"].read()

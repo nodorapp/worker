@@ -19,6 +19,7 @@ def _observation(**overrides: object) -> dict[str, Any]:
         "longitude": -99.1332,
         "created_from": "mobile",
         "created_at": "2026-12-01T10:00:00Z",
+        "created_by_name": "Ray Torres",
         "photos": [],
     }
     observation.update(overrides)
@@ -112,12 +113,13 @@ def test_render_pdf_skips_a_photo_that_fails_to_download() -> None:
 
 
 def test_render_pdf_lays_out_any_photo_count_without_error() -> None:
-    """0, 1, 2, and 5+ photos each take a different grid shape (see
-    _photo_layout) — this is the one behavior most specific to this
-    handler, so each count gets its own pass through the real renderer.
-    A fresh BytesIO per call matters here: get_object's Body stream is
-    read once and exhausted, so a shared return_value would silently
-    starve every photo after the first.
+    """0, 1, 2, and 5+ photos all share one fixed-size photo cell (see
+    _photo_cell) — a count that changes the cell's internal grid shape
+    is this handler's one behavior most specific to it, so each count
+    gets its own pass through the real renderer. A fresh BytesIO per
+    call matters here: get_object's Body stream is read once and
+    exhausted, so a shared return_value would silently starve every
+    photo after the first.
     """
     fake_client = MagicMock()
     fake_client.get_object.side_effect = lambda **kwargs: _fake_s3_get_object_response(
@@ -131,6 +133,49 @@ def test_render_pdf_lays_out_any_photo_count_without_error() -> None:
         ]
         pdf_bytes = render_pdf(payload, fake_client, "my-bucket")
         assert pdf_bytes.startswith(b"%PDF")
+
+
+def test_render_pdf_notes_the_photos_left_off_a_capped_grid() -> None:
+    """The photo cell shows at most 4 photos; a 5th+ is left off the
+    grid (so the cell's footprint never grows) but still counted in a
+    "+N more" caption underneath it.
+    """
+    fake_client = MagicMock()
+    fake_client.get_object.side_effect = lambda **kwargs: _fake_s3_get_object_response(
+        _png_bytes((40, 30))
+    )
+    payload = _payload()
+    payload["observations"][0]["photos"] = [
+        {"storage_key": f"photo-{i}", "mime_type": "image/png"} for i in range(6)
+    ]
+
+    text = PdfReader(BytesIO(render_pdf(payload, fake_client, "my-bucket"))).pages[0].extract_text()
+    assert "+2 more photos" in text
+
+
+def test_render_pdf_handles_a_very_long_comment_on_a_photo_row() -> None:
+    """A photo row's own Table (photo cell + header/metadata) must stay
+    short and bounded: the comment is rendered as a separate paragraph
+    below it specifically so an unusually long one can split across
+    pages, rather than living inside the row's Table, where even a
+    short KeepTogether previously made reportlab misjudge the row's
+    height and raise a LayoutError once it didn't fit a page (see the
+    handler's module docstring). This is the regression guard for that.
+    """
+    fake_client = MagicMock()
+    fake_client.get_object.return_value = _fake_s3_get_object_response(_png_bytes())
+    payload = _payload(
+        observations=[
+            _observation(comment="Lorem ipsum dolor sit amet, consectetur adipiscing elit. " * 80)
+        ]
+    )
+    payload["observations"][0]["photos"] = [{"storage_key": "photo-1", "mime_type": "image/png"}]
+
+    pdf_bytes = render_pdf(payload, fake_client, "my-bucket")
+
+    assert pdf_bytes.startswith(b"%PDF")
+    reader = PdfReader(BytesIO(pdf_bytes))
+    assert len(reader.pages) > 1
 
 
 def test_render_pdf_includes_the_projects_address_when_set() -> None:
@@ -169,6 +214,25 @@ def test_render_pdf_shows_the_classification_label_when_set() -> None:
         PdfReader(BytesIO(render_pdf(_payload(), fake_client, "my-bucket"))).pages[0].extract_text()
     )
     assert "Major" in text
+
+
+def test_render_pdf_credits_the_observations_creator() -> None:
+    fake_client = MagicMock()
+    text = (
+        PdfReader(BytesIO(render_pdf(_payload(), fake_client, "my-bucket"))).pages[0].extract_text()
+    )
+    assert "Ray Torres" in text
+
+
+def test_render_pdf_omits_the_creator_credit_when_unset() -> None:
+    fake_client = MagicMock()
+    payload = _payload(observations=[_observation(created_by_name="")])
+
+    pdf_bytes = render_pdf(payload, fake_client, "my-bucket")
+
+    assert pdf_bytes.startswith(b"%PDF")
+    text = PdfReader(BytesIO(pdf_bytes)).pages[0].extract_text()
+    assert "By " not in text
 
 
 def test_render_pdf_preserves_a_multiline_comment() -> None:

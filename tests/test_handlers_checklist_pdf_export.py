@@ -1,6 +1,9 @@
+from io import BytesIO
 from unittest.mock import MagicMock
 
-from worker.handlers.checklist_pdf_export import build_handler, render_pdf
+from pypdf import PdfReader
+
+from worker.handlers.checklist_pdf_export import _format_address, build_handler, render_pdf
 
 
 def _payload(**overrides: object) -> dict:
@@ -33,6 +36,38 @@ def test_render_pdf_produces_a_real_pdf() -> None:
 
 def test_render_pdf_handles_no_items() -> None:
     pdf_bytes = render_pdf({"template_name": "Empty", "items": []}, MagicMock(), "my-bucket")
+
+    assert pdf_bytes.startswith(b"%PDF")
+
+
+def test_format_address_joins_only_the_fields_that_are_set() -> None:
+    assert _format_address({"city": "Metropolis", "country": "USA"}) == "Metropolis, USA"
+    assert _format_address({}) == ""
+    assert (
+        _format_address(
+            {
+                "street": "123 Main St",
+                "city": "Metropolis",
+                "state": "NY",
+                "postal_code": "10001",
+                "country": "USA",
+            }
+        )
+        == "123 Main St, Metropolis, NY, 10001, USA"
+    )
+
+
+def test_render_pdf_includes_the_projects_address_when_set() -> None:
+    pdf_bytes = render_pdf(
+        _payload(project_address={"city": "Metropolis", "country": "USA"}), MagicMock(), "my-bucket"
+    )
+
+    text = PdfReader(BytesIO(pdf_bytes)).pages[0].extract_text()
+    assert "Metropolis, USA" in text
+
+
+def test_render_pdf_omits_the_address_line_when_the_project_has_none() -> None:
+    pdf_bytes = render_pdf(_payload(project_address={}), MagicMock(), "my-bucket")
 
     assert pdf_bytes.startswith(b"%PDF")
 

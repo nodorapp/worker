@@ -23,7 +23,7 @@ from worker.pdf import report
 from worker.pdf.address import format_address
 from worker.pdf.branding import Branding
 from worker.pdf.icons import status_icon
-from worker.pdf.text import safe_text
+from worker.pdf.text import safe_paragraph_text
 from worker.platform.storage import upload_object
 from worker.registry import JobHandler
 
@@ -42,10 +42,10 @@ def render_pdf(payload: dict[str, Any], storage_client: S3Client, bucket: str) -
     branding = Branding.from_payload(payload.get("branding", {}))
     styles = report.styles_for(branding)
 
-    story: list[Any] = [Paragraph(safe_text(payload.get("topic", "")), styles["Title"])]
+    story: list[Any] = [Paragraph(safe_paragraph_text(payload.get("topic", "")), styles["Title"])]
     address = format_address(payload.get("project_address", {}))
     if address:
-        story.append(Paragraph(f"Address: {safe_text(address)}", styles["Normal"]))
+        story.append(Paragraph(f"Address: {safe_paragraph_text(address)}", styles["Normal"]))
     story.extend(
         [
             Paragraph(
@@ -64,8 +64,8 @@ def render_pdf(payload: dict[str, Any], storage_client: S3Client, bucket: str) -
     for point in payload.get("points", []):
         point_rows.append(
             [
-                Paragraph(safe_text(point.get("point", "")), styles["Normal"]),
-                Paragraph(safe_text(point.get("conclusion", "")), styles["Normal"]),
+                Paragraph(safe_paragraph_text(point.get("point", "")), styles["Normal"]),
+                Paragraph(safe_paragraph_text(point.get("conclusion", "")), styles["Normal"]),
             ]
         )
     points_table = Table(point_rows, colWidths=[250, 220])
@@ -87,8 +87,8 @@ def render_pdf(payload: dict[str, Any], storage_client: S3Client, bucket: str) -
         signed_icon = status_icon("positive" if participant.get("signed") else "neutral")
         participant_rows.append(
             [
-                Paragraph(safe_text(participant.get("name", "")), styles["Normal"]),
-                Paragraph(safe_text(participant.get("email", "")), styles["Normal"]),
+                Paragraph(safe_paragraph_text(participant.get("name", "")), styles["Normal"]),
+                Paragraph(safe_paragraph_text(participant.get("email", "")), styles["Normal"]),
                 signed_icon,
             ]
         )

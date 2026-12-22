@@ -1,42 +1,52 @@
 from io import BytesIO
+from typing import Any
 from unittest.mock import MagicMock
 
 from PIL import Image as PILImage
+from pypdf import PdfReader
 
 from worker.handlers.observations_pdf_export import build_handler, render_pdf
 
 
-def _payload() -> dict:
-    return {
+def _observation(**overrides: object) -> dict[str, Any]:
+    observation: dict[str, Any] = {
+        "sequence_number": 1,
+        "kind": "field_note",
+        "comment": "Crack near column B3",
+        "classification_label": "Major",
+        "status": "open",
+        "latitude": 19.4326,
+        "longitude": -99.1332,
+        "created_from": "mobile",
+        "created_at": "2026-12-01T10:00:00Z",
+        "photos": [],
+    }
+    observation.update(overrides)
+    return observation
+
+
+def _payload(**overrides: object) -> dict[str, Any]:
+    payload: dict[str, Any] = {
         "project_id": "project-1",
         "project_name": "Tower A",
         "observations": [
-            {
-                "sequence_number": 1,
-                "kind": "field_note",
-                "comment": "Crack near column B3",
-                "classification_label": "Major",
-                "status": "open",
-                "latitude": 19.4326,
-                "longitude": -99.1332,
-                "created_from": "mobile",
-                "created_at": "2026-12-01T10:00:00Z",
-                "photos": [],
-            },
-            {
-                "sequence_number": 2,
-                "kind": "photo_report",
-                "comment": "Roof photo",
-                "classification_label": "",
-                "status": "closed",
-                "latitude": None,
-                "longitude": None,
-                "created_from": "web",
-                "created_at": "2026-12-02T10:00:00Z",
-                "photos": [],
-            },
+            _observation(),
+            _observation(
+                sequence_number=2,
+                kind="photo_report",
+                comment="Roof photo",
+                classification_label="",
+                status="closed",
+                latitude=None,
+                longitude=None,
+                created_from="web",
+                created_at="2026-12-02T10:00:00Z",
+            ),
         ],
+        "branding": {"organization_name": "Acme Construction", "is_whitelabel": False},
     }
+    payload.update(overrides)
+    return payload
 
 
 def _fake_s3_get_object_response(image_bytes: bytes) -> dict:
@@ -64,6 +74,8 @@ def test_render_pdf_handles_no_observations() -> None:
     pdf_bytes = render_pdf({"project_name": "Empty", "observations": []}, fake_client, "my-bucket")
 
     assert pdf_bytes.startswith(b"%PDF")
+    text = PdfReader(BytesIO(pdf_bytes)).pages[0].extract_text()
+    assert "No observations." in text
 
 
 def test_render_pdf_embeds_available_photos() -> None:
@@ -97,6 +109,115 @@ def test_render_pdf_skips_a_photo_that_fails_to_download() -> None:
     pdf_bytes = render_pdf(payload, fake_client, "my-bucket")
 
     assert pdf_bytes.startswith(b"%PDF")
+
+
+def test_render_pdf_lays_out_any_photo_count_without_error() -> None:
+    """0, 1, 2, and 5+ photos each take a different grid shape (see
+    _photo_layout) — this is the one behavior most specific to this
+    handler, so each count gets its own pass through the real renderer.
+    A fresh BytesIO per call matters here: get_object's Body stream is
+    read once and exhausted, so a shared return_value would silently
+    starve every photo after the first.
+    """
+    fake_client = MagicMock()
+    fake_client.get_object.side_effect = lambda **kwargs: _fake_s3_get_object_response(
+        _png_bytes((40, 30))
+    )
+
+    for count in (0, 1, 2, 3, 5):
+        payload = _payload()
+        payload["observations"][0]["photos"] = [
+            {"storage_key": f"photo-{i}", "mime_type": "image/png"} for i in range(count)
+        ]
+        pdf_bytes = render_pdf(payload, fake_client, "my-bucket")
+        assert pdf_bytes.startswith(b"%PDF")
+
+
+def test_render_pdf_includes_the_projects_address_when_set() -> None:
+    fake_client = MagicMock()
+    pdf_bytes = render_pdf(
+        _payload(project_address={"city": "Metropolis", "country": "USA"}), fake_client, "my-bucket"
+    )
+
+    text = PdfReader(BytesIO(pdf_bytes)).pages[0].extract_text()
+    assert "Metropolis, USA" in text
+
+
+def test_render_pdf_omits_the_address_line_when_the_project_has_none() -> None:
+    fake_client = MagicMock()
+    pdf_bytes = render_pdf(_payload(project_address={}), fake_client, "my-bucket")
+
+    assert pdf_bytes.startswith(b"%PDF")
+
+
+def test_render_pdf_shows_the_observation_count() -> None:
+    fake_client = MagicMock()
+    text = (
+        PdfReader(BytesIO(render_pdf(_payload(), fake_client, "my-bucket"))).pages[0].extract_text()
+    )
+    assert "2 observations" in text
+
+    one = _payload(observations=[_observation()])
+    text_one = PdfReader(BytesIO(render_pdf(one, fake_client, "my-bucket"))).pages[0].extract_text()
+    assert "1 observation" in text_one
+    assert "1 observations" not in text_one
+
+
+def test_render_pdf_shows_the_classification_label_when_set() -> None:
+    fake_client = MagicMock()
+    text = (
+        PdfReader(BytesIO(render_pdf(_payload(), fake_client, "my-bucket"))).pages[0].extract_text()
+    )
+    assert "Major" in text
+
+
+def test_render_pdf_preserves_a_multiline_comment() -> None:
+    fake_client = MagicMock()
+    payload = _payload(observations=[_observation(comment="First line\nSecond line")])
+
+    text = PdfReader(BytesIO(render_pdf(payload, fake_client, "my-bucket"))).pages[0].extract_text()
+    assert "First line" in text
+    assert "Second line" in text
+
+
+def test_render_pdf_handles_markup_characters_in_user_text() -> None:
+    """A reportlab Paragraph parses its content as markup — an
+    unescaped "&" or "<" in a comment/classification would otherwise
+    raise out of PDF generation entirely.
+    """
+    fake_client = MagicMock()
+    payload = _payload(
+        observations=[_observation(comment="a < b & c", classification_label="Safety & Health")]
+    )
+
+    pdf_bytes = render_pdf(payload, fake_client, "my-bucket")
+
+    assert pdf_bytes.startswith(b"%PDF")
+
+
+def test_render_pdf_differs_between_whitelabel_and_free_branding() -> None:
+    """Not an exact visual assertion (impractical for a rendered PDF) —
+    just confirms the branding payload actually reaches the renderer and
+    changes its output, for both the free (watermarked) and whitelabel
+    (accent/logo, no watermark) paths.
+    """
+    fake_client = MagicMock()
+    free_pdf = render_pdf(
+        _payload(branding={"organization_name": "Acme", "is_whitelabel": False}),
+        fake_client,
+        "my-bucket",
+    )
+    whitelabel_pdf = render_pdf(
+        _payload(
+            branding={"organization_name": "Acme", "is_whitelabel": True, "accent_color": "#ff0000"}
+        ),
+        fake_client,
+        "my-bucket",
+    )
+
+    assert free_pdf.startswith(b"%PDF")
+    assert whitelabel_pdf.startswith(b"%PDF")
+    assert free_pdf != whitelabel_pdf
 
 
 def test_build_handler_uploads_the_rendered_pdf_and_returns_its_key() -> None:

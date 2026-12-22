@@ -40,6 +40,11 @@ _HEADER_HEIGHT = 0.6 * inch
 _LOGO_MAX_WIDTH = 1.6 * inch
 _LOGO_MAX_HEIGHT = 0.38 * inch
 
+# Public: the width a handler's own content has to work with between the
+# left/right margins — for sizing a full-width table or card without
+# hardcoding the page size/margins a second time in every handler.
+CONTENT_WIDTH = _PAGE_SIZE[0] - 2 * _MARGIN
+
 
 def styles_for(branding: Branding) -> dict[str, ParagraphStyle]:
     """Title/Heading3 colored with the organization's accent (or the

@@ -23,7 +23,7 @@ from worker.pdf import report
 from worker.pdf.address import format_address
 from worker.pdf.branding import Branding
 from worker.pdf.icons import status_icon
-from worker.pdf.text import safe_text
+from worker.pdf.text import safe_paragraph_text
 from worker.platform.storage import upload_object
 from worker.registry import JobHandler
 
@@ -55,8 +55,8 @@ def render_pdf(payload: dict[str, Any], storage_client: S3Client, bucket: str) -
     branding = Branding.from_payload(payload.get("branding", {}))
     styles = report.styles_for(branding)
 
-    template_name = safe_text(payload.get("template_name", ""))
-    norm = safe_text(payload.get("norm", ""))
+    template_name = safe_paragraph_text(payload.get("template_name", ""))
+    norm = safe_paragraph_text(payload.get("norm", ""))
     story: list[Any] = [Paragraph(f"{template_name} — {norm}", styles["Title"])]
     # The checklist's own ad-hoc location text (e.g. "Site A") and the
     # project's saved address are two different things, but a reader
@@ -65,7 +65,7 @@ def render_pdf(payload: dict[str, Any], storage_client: S3Client, bucket: str) -
     # empty label when neither is set.
     address = format_address(payload.get("project_address", {}))
     location = payload.get("location", "")
-    location_line = " — ".join(safe_text(part) for part in (location, address) if part)
+    location_line = " — ".join(safe_paragraph_text(part) for part in (location, address) if part)
     if location_line:
         story.append(Paragraph(f"Location: {location_line}", styles["Normal"]))
     story.extend(
@@ -87,8 +87,8 @@ def render_pdf(payload: dict[str, Any], storage_client: S3Client, bucket: str) -
     for item in payload.get("items", []):
         rows.append(
             [
-                Paragraph(safe_text(item.get("concept", "")), styles["Normal"]),
-                Paragraph(safe_text(item.get("comment", "")), styles["Normal"]),
+                Paragraph(safe_paragraph_text(item.get("concept", "")), styles["Normal"]),
+                Paragraph(safe_paragraph_text(item.get("comment", "")), styles["Normal"]),
                 _result_icon(item.get("passes")),
             ]
         )

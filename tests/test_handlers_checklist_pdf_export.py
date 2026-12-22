@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 
 from pypdf import PdfReader
 
-from worker.handlers.checklist_pdf_export import _format_address, build_handler, render_pdf
+from worker.handlers.checklist_pdf_export import build_handler, render_pdf
 
 
 def _payload(**overrides: object) -> dict:
@@ -40,23 +40,6 @@ def test_render_pdf_handles_no_items() -> None:
     assert pdf_bytes.startswith(b"%PDF")
 
 
-def test_format_address_joins_only_the_fields_that_are_set() -> None:
-    assert _format_address({"city": "Metropolis", "country": "USA"}) == "Metropolis, USA"
-    assert _format_address({}) == ""
-    assert (
-        _format_address(
-            {
-                "street": "123 Main St",
-                "city": "Metropolis",
-                "state": "NY",
-                "postal_code": "10001",
-                "country": "USA",
-            }
-        )
-        == "123 Main St, Metropolis, NY, 10001, USA"
-    )
-
-
 def test_render_pdf_includes_the_projects_address_when_set() -> None:
     pdf_bytes = render_pdf(
         _payload(project_address={"city": "Metropolis", "country": "USA"}), MagicMock(), "my-bucket"
@@ -68,6 +51,46 @@ def test_render_pdf_includes_the_projects_address_when_set() -> None:
 
 def test_render_pdf_omits_the_address_line_when_the_project_has_none() -> None:
     pdf_bytes = render_pdf(_payload(project_address={}), MagicMock(), "my-bucket")
+
+    assert pdf_bytes.startswith(b"%PDF")
+
+
+def test_render_pdf_wraps_a_long_comment_instead_of_overflowing_the_column() -> None:
+    """Regression test: a Table cell holding a plain string never wraps
+    to its column width in reportlab — it overflows past the table's own
+    border instead. The fix wraps cell text in a Paragraph, which does
+    wrap, so pypdf's text extraction should see the long comment split
+    across several lines rather than sitting on one.
+    """
+    long_comment = (
+        "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod "
+        "tempor incididunt ut labore et dolore magna aliqua."
+    )
+    pdf_bytes = render_pdf(
+        _payload(items=[{"concept": "foundations", "passes": True, "comment": long_comment}]),
+        MagicMock(),
+        "my-bucket",
+    )
+
+    text = PdfReader(BytesIO(pdf_bytes)).pages[0].extract_text()
+    assert long_comment not in text  # it's wrapped, not on one line
+    assert "Lorem ipsum dolor sit amet, consectetur" in text
+    assert "incididunt ut labore et dolore magna aliqua." in text
+
+
+def test_render_pdf_handles_markup_characters_in_user_text() -> None:
+    """A reportlab Paragraph parses its content as markup — an
+    unescaped "&" or "<" in a concept/comment would otherwise raise out
+    of PDF generation entirely.
+    """
+    pdf_bytes = render_pdf(
+        _payload(
+            location="Site A & B",
+            items=[{"concept": "walls & foundations", "passes": True, "comment": "a < b"}],
+        ),
+        MagicMock(),
+        "my-bucket",
+    )
 
     assert pdf_bytes.startswith(b"%PDF")
 

@@ -16,12 +16,14 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from reportlab.graphics.shapes import Circle, Drawing, Line
 from reportlab.lib import colors
 from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
 
 from worker.pdf import report
+from worker.pdf.address import format_address
 from worker.pdf.branding import Branding
+from worker.pdf.icons import status_icon
+from worker.pdf.text import safe_text
 from worker.platform.storage import upload_object
 from worker.registry import JobHandler
 
@@ -31,49 +33,16 @@ if TYPE_CHECKING:
 JOB_TYPE = "checklist_pdf_export"
 
 
-def _format_address(address: dict[str, Any]) -> str:
-    """Joins whichever of street/city/state/postal_code/country the
-    project actually has set, in that order, skipping empty ones — a
-    project's address is optional and often partial (e.g. city/country
-    only), so this never prints stray ", ," for the fields it lacks.
+def _result_icon(passes: bool | None) -> Any:
+    """Maps a checklist item's tri-state Passes onto a shared status
+    badge: a reader can now scan the whole Result column by color/shape
+    instead of reading "Pass"/"Fail"/"Pending" one row at a time.
     """
-    parts = [
-        address.get("street", ""),
-        address.get("city", ""),
-        address.get("state", ""),
-        address.get("postal_code", ""),
-        address.get("country", ""),
-    ]
-    return ", ".join(p for p in parts if p)
-
-
-_ICON_SIZE = 16
-_PASS_COLOR = colors.HexColor("#1a8a3e")
-_FAIL_COLOR = colors.HexColor("#c0392b")
-_PENDING_COLOR = colors.HexColor("#9a9a9a")
-
-
-def _result_icon(passes: bool | None) -> Drawing:
-    """A small colored badge standing in for the Pass/Fail/Pending words a
-    reader previously had to read one row at a time — a glance at the
-    color (and shape, so it still reads for colorblind readers) now
-    tells the story down the whole column at once.
-    """
-    d = Drawing(_ICON_SIZE, _ICON_SIZE)
-    cx = cy = _ICON_SIZE / 2
-    r = _ICON_SIZE / 2 - 1
     if passes is True:
-        d.add(Circle(cx, cy, r, fillColor=_PASS_COLOR, strokeColor=None))
-        d.add(Line(cx - 3.5, cy, cx - 1, cy - 2.5, strokeColor=colors.white, strokeWidth=1.6))
-        d.add(Line(cx - 1, cy - 2.5, cx + 4, cy + 3.5, strokeColor=colors.white, strokeWidth=1.6))
-    elif passes is False:
-        d.add(Circle(cx, cy, r, fillColor=_FAIL_COLOR, strokeColor=None))
-        d.add(Line(cx - 3, cy - 3, cx + 3, cy + 3, strokeColor=colors.white, strokeWidth=1.6))
-        d.add(Line(cx - 3, cy + 3, cx + 3, cy - 3, strokeColor=colors.white, strokeWidth=1.6))
-    else:
-        d.add(Circle(cx, cy, r, fillColor=_PENDING_COLOR, strokeColor=None))
-        d.add(Line(cx - 3, cy, cx + 3, cy, strokeColor=colors.white, strokeWidth=1.6))
-    return d
+        return status_icon("positive")
+    if passes is False:
+        return status_icon("negative")
+    return status_icon("neutral")
 
 
 def render_pdf(payload: dict[str, Any], storage_client: S3Client, bucket: str) -> bytes:
@@ -86,19 +55,17 @@ def render_pdf(payload: dict[str, Any], storage_client: S3Client, bucket: str) -
     branding = Branding.from_payload(payload.get("branding", {}))
     styles = report.styles_for(branding)
 
-    story: list[Any] = [
-        Paragraph(
-            f"{payload.get('template_name', '')} — {payload.get('norm', '')}", styles["Title"]
-        ),
-    ]
+    template_name = safe_text(payload.get("template_name", ""))
+    norm = safe_text(payload.get("norm", ""))
+    story: list[Any] = [Paragraph(f"{template_name} — {norm}", styles["Title"])]
     # The checklist's own ad-hoc location text (e.g. "Site A") and the
     # project's saved address are two different things, but a reader
     # doesn't need them on separate lines — combined onto one "Location:"
     # line, and the line itself is dropped rather than left as a bare,
     # empty label when neither is set.
-    address = _format_address(payload.get("project_address", {}))
+    address = format_address(payload.get("project_address", {}))
     location = payload.get("location", "")
-    location_line = " — ".join(part for part in (location, address) if part)
+    location_line = " — ".join(safe_text(part) for part in (location, address) if part)
     if location_line:
         story.append(Paragraph(f"Location: {location_line}", styles["Normal"]))
     story.extend(
@@ -111,10 +78,19 @@ def render_pdf(payload: dict[str, Any], storage_client: S3Client, bucket: str) -
         ]
     )
 
+    # Concept/Comment are wrapped in Paragraph flowables, not passed as
+    # plain strings — a Table cell holding a plain string never wraps to
+    # the column width, it just overflows past the table's own border
+    # for anything longer than the column (a real bug seen with a long
+    # comment). A Paragraph wraps properly because it knows its own width.
     rows: list[list[Any]] = [["Concept", "Comment", "Result"]]
     for item in payload.get("items", []):
         rows.append(
-            [item.get("concept", ""), item.get("comment", ""), _result_icon(item.get("passes"))]
+            [
+                Paragraph(safe_text(item.get("concept", "")), styles["Normal"]),
+                Paragraph(safe_text(item.get("comment", "")), styles["Normal"]),
+                _result_icon(item.get("passes")),
+            ]
         )
 
     table = Table(rows, colWidths=[200, 220, 50])
